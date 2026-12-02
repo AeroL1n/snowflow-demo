@@ -189,6 +189,17 @@ const linkGroups = {
     ["tailMist", "尾端余雾", .85, 0, 2.2, .05, "×"],
     ["fogScale", "雪雾覆盖范围", 1, .45, 1.9, .05, "×"]
   ],
+  "前景掠过雪花": [
+    ["linkFlybyEnabled", "开启前景大雪花", 1, 0, 1, 1, "开关"],
+    ["linkFlybyStart", "出现时间", .95, 0, 3, .05, "秒"],
+    ["linkFlybyDuration", "掠过时长", .65, .35, 1.2, .05, "秒"],
+    ["linkFlybySize", "雪花尺寸", 58, 28, 96, 1, "px"],
+    ["linkFlybyOpacity", "透明度", .72, 0, 1, .01, "%"],
+    ["linkFlybyBlur", "柔焦", .65, 0, 2.5, .05, "px"],
+    ["linkFlybyHeight", "纵向位置", .40, .15, .85, .01, "%"],
+    ["linkFlybyAngle", "掠过倾角", 8, -25, 25, 1, "°"],
+    ["linkFlybyTumble", "侧翻幅度", .85, 0, 2, .05, "×"]
+  ],
   "伴飞雪花": [
     ["flakes", "雪花片数量", 16, 0, 30, 1, "片"],
     ["linkFlakeSize", "雪花片大小", .7, .25, 1.8, .05, "×"],
@@ -266,7 +277,8 @@ const parameterAreas={
   link:{label:"文字链区",main:{
     "位置与流线":["offsetY","streamCount","linkFlightDepth","width","head"],
     "空间层次":["linkDepth","linkParallax","linkAir"],
-    "外围雪粒与雪花":["count","flakes","linkFlakeMin","linkFlakeMax"]
+    "外围雪粒与雪花":["count","flakes","linkFlakeMin","linkFlakeMax"],
+    "前景掠过雪花":linkGroups["前景掠过雪花"].map(([key])=>key)
   },advanced:{
     "播放与流线":["speed","orbitAmount","life"],
     "雪雾":["frontMist","tailMist","fogScale"],
@@ -312,7 +324,9 @@ function parseSharedParameters(hash){
     if(raw.version!==1 || !raw.parameters || !raw.layers) throw new Error();
     const parameters={};
     for(const [key,,,low,high] of definitions){
-      const value=raw.parameters[key];
+      // Links made before this additive effect keep their established values.
+      const value=raw.parameters[key]===undefined && key.startsWith("linkFlyby")
+        ? defaults[key] : raw.parameters[key];
       if(!Number.isFinite(value) || value<low || value>high) throw new Error();
       parameters[key]=value;
     }
@@ -438,6 +452,8 @@ function syncEffectPlacement() {
 }
 syncEffectPlacement();
 function format(key,value,suffix){
+  if(suffix==="开关") return value ? "开启" : "关闭";
+  if(key.startsWith("linkFlyby") && suffix==="秒") return value.toFixed(2)+suffix;
   if(key==="heroSnowStartOffset") return (settings.heroStartTime+heroTiming.snow/settings.heroSpeed).toFixed(2)+"秒";
   if(suffix==="样式") return ["自然雪絮","简化雪片","完整枝晶"][value];
   if(/^hero(?:Flow|Near|Far)Flake(?:Min|Max)$/.test(key)) return Number((value*100).toFixed(1))+"%";
@@ -453,6 +469,7 @@ function resetParameters(parameters) {
   for (const [key] of parameters) {
     const slider = document.getElementById(key);
     slider.value = defaults[key];
+    if(slider.type==="checkbox") slider.checked=Boolean(defaults[key]);
     slider.dispatchEvent(new Event("input"));
   }
 }
@@ -471,6 +488,11 @@ function createParameterGroup(name,parameters,areaLabel) {
       '<input id="' + key + '" type="range" min="' + low + '" max="' + high + '" step="' + step + '" value="' + settings[key] + '">';
     const slider = item.querySelector("input");
     const output = item.querySelector("output");
+    if(suffix==="开关"){
+      slider.type="checkbox";
+      slider.checked=Boolean(settings[key]);
+      slider.setAttribute("role","switch");
+    }
     output.textContent = format(key, settings[key], suffix);
     slider.setAttribute("aria-valuetext",output.textContent);
     if(key==="count"){
@@ -479,6 +501,9 @@ function createParameterGroup(name,parameters,areaLabel) {
       shared.textContent="两区共用";
       item.querySelector("label").insertBefore(shared,output);
     }
+    if(key.startsWith("linkFlyby")) slider.title="仅控制文字链区每轮一次的前景雪花；时间随文字链播放速度缩放，雪花图层关闭时一并隐藏";
+    if(key==="linkFlybyAngle") slider.title="从左侧向右侧掠过；正值向右下，负值向右上，靠近上下边缘时自动收敛纵向行程";
+    if(key==="linkFlybyHeight") slider.title="雪花掠过路径的纵向中心，跟随文字链垂直位置，安全区保持固定";
     if(key==="offsetY") slider.title="正值向下移动，负值向上移动";
     if(key==="speed") slider.title="只控制文字链区的播放速度；整条时间轴保持连续";
     if(key==="heroSnowStartOffset") slider.title="左移提前，右移延后；显示整条时间轴上的起雪时点";
@@ -496,7 +521,7 @@ function createParameterGroup(name,parameters,areaLabel) {
     if(["heroTrailWidth","heroTrailHead","heroTrailSpread","heroTrailMist"].includes(key)) slider.title="只调整品宣区流线样式，不影响文字链区和后续两层飘雪";
     if(key==="heroFlightDepth") slider.title="雪流自身在倾斜绕圈中前后穿行；按粒子局部深度遮挡，特效始终位于产品上方。0× 关闭局部纵深";
     slider.addEventListener("input", () => {
-      settings[key] = Number(slider.value);
+      settings[key] = slider.type==="checkbox" ? Number(slider.checked) : Number(slider.value);
       const match=key.match(/^(link|heroFlow|heroNear|heroFar)Flake(Min|Max)$/);
       if(match){
         const lowKey=match[1]+"FlakeMin",highKey=match[1]+"FlakeMax";
@@ -1145,7 +1170,37 @@ function linkTailProjection(group,age,x,y,depth=0){
   // by a footprint scale about the moving head. Size and drift share one Z.
   return [group.x+(x-group.x)*lagScale+travel,group.y+(y-group.y)*lagScale-parallax,scale];
 }
+// A single independent near-camera pass. Coordinates are in the existing
+// transparent link canvas, so preview, MOV and both MP4 paths share the effect.
+const linkFlybyCrystal={i:99,phase:-1.9,life:1};
+function linkFlybyPose(time){
+  if(!settings.linkFlybyEnabled || !layers.flakes) return null;
+  const duration=Math.min(settings.linkFlybyDuration,linkDuration-settings.linkFlybyStart);
+  const progress=(time-settings.linkFlybyStart)/duration;
+  if(progress<=0 || progress>=1) return null;
+  const units=W/393;
+  const size=settings.linkFlybySize*units;
+  const x=-size*.7+(W+size*1.4)*progress;
+  const margin=Math.min(H*.46,size*.62+6*units);
+  const center=Math.max(margin,Math.min(H-margin,H*settings.linkFlybyHeight+syncEffectPlacement()));
+  const verticalRoom=Math.max(0,Math.min(center-margin,H-margin-center));
+  const slope=Math.tan(settings.linkFlybyAngle*Math.PI/180);
+  const dy=Math.sign(slope)*Math.min(Math.abs(slope)*(W+size*1.4),verticalRoom*2);
+  const y=center+(progress-.5)*dy;
+  const fade=smoothstep(0,.18,progress)*(1-smoothstep(.76,1,progress));
+  return {progress,x,y,size,opacity:settings.linkFlybyOpacity*fade,
+    softness:settings.linkFlybyBlur*units};
+}
+function drawLinkFlyby(time){
+  const pose=linkFlybyPose(time);
+  if(!pose || pose.opacity<=0) return;
+  drawCrystal(linkFlybyCrystal,pose.progress,pose.size,true,pose.opacity,{
+    painter:context,x:pose.x,y:pose.y,softness:pose.softness,tumble:settings.linkFlybyTumble,
+    sizeBounds:{min:settings.linkFlybySize*.86,max:settings.linkFlybySize*1.08,units:W/393,groupScale:1}
+  });
+}
 function render(time){
+  const linkTime=time;
   time*=sourceDuration/linkDuration;
   context.globalCompositeOperation="source-over";
   context.globalAlpha=1;
@@ -1158,6 +1213,7 @@ function render(time){
     if(layers.flakes) drawLinkFlakes(time,group,scene);
   }
   scene.draw();
+  drawLinkFlyby(linkTime);
   context.globalAlpha=1;
   context.globalCompositeOperation="destination-in";
   context.fillStyle=linkEdgeMask;
@@ -1886,6 +1942,7 @@ document.querySelector("#undo-parameters").onclick=()=>{
     const slider=document.getElementById(key);
     if(!slider) continue;
     slider.value=value;
+    if(slider.type==="checkbox") slider.checked=Boolean(value);
     slider.dispatchEvent(new Event("input"));
   }
   parameterResetUndo=null;
