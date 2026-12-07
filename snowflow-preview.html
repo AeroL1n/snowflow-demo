@@ -358,16 +358,21 @@ if(releasePreset){
   Object.assign(layers,releasePreset.layers);
 }
 const sharedPreset=parseSharedParameters(typeof location!=="undefined"?location.hash:"");
-let restoredDraft=null;
+let migratePreviousDefaults=false;
 try {
   const manualRaw=localStorage.getItem(storageKey);
   const draft=JSON.parse(localStorage.getItem(parameterDraftKey));
   // A new manual save from another tab always supersedes an older draft.
-  restoredDraft=draft?.manualSource===manualRaw && draft?.parameters ? draft : null;
+  const restoredDraft=draft?.manualSource===manualRaw && draft?.parameters ? draft : null;
+  const storedParameters=restoredDraft?.parameters ?? JSON.parse(manualRaw);
+  // Leaving the old Demo could save the unchanged defaults as a draft.
+  migratePreviousDefaults=Boolean(releasePreset && !sharedPreset && storedParameters &&
+    Object.entries(defaults).every(([key,value])=>storedParameters[key]===value) &&
+    Object.keys(layers).every(key=>restoredDraft?.layers?.[key]!==false));
   const saved=sharedPreset?{...sharedPreset.parameters,
     _snowDurationRevision:1,_heroFlowRevision:2,_heroStyleRevision:1,_heroFallFlakesRevision:2,_heroBraidRevision:1}:
-    restoredDraft?.parameters ?? JSON.parse(manualRaw);
-  const restoredVisibility=sharedPreset?.layers ?? restoredDraft?.layers;
+    migratePreviousDefaults?null:storedParameters;
+  const restoredVisibility=sharedPreset?.layers ?? (migratePreviousDefaults?null:restoredDraft?.layers);
   for(const key of Object.keys(layers)){
     if(typeof restoredVisibility?.[key]==="boolean") layers[key]=restoredVisibility[key];
   }
@@ -433,6 +438,7 @@ function persistCurrentDraft(){
   }catch{}
 }
 window.addEventListener("pagehide",persistCurrentDraft);
+if(migratePreviousDefaults)persistCurrentDraft();
 let heroLaneRoutes;
 function getHeroTiming(){
   // Match path distance per second at 1×, not just the two playback labels.
